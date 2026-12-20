@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex,nofollow" />
+<title>Masuk · Tristan Tanda Tangan Elektronik</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body class="login-body">
+  <main class="login-wrap">
+    <section class="login-card">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 48 48" width="40" height="40"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#06b6d4"/></linearGradient></defs><rect x="2" y="2" width="44" height="44" rx="12" fill="url(#g)"/><path d="M13 17h22M24 17v17c0 3-2.5 4.6-5 3" stroke="#fff" stroke-width="3" stroke-linecap="round" fill="none"/></svg>
+      </div>
+      <h1>Tristan <span>Tanda Tangan Elektronik</span></h1>
+      <p class="login-sub">Meterai Digital · Portal dokumen resmi</p>
+      <form id="login-form" autocomplete="off">
+        <label for="password">Kata sandi portal</label>
+        <div class="password-row">
+          <input id="password" name="password" type="password" placeholder="Masukkan kata sandi" required autofocus />
+          <button type="button" class="ghost-btn" id="toggle-pass" aria-label="Tampilkan kata sandi">Lihat</button>
+        </div>
+        <button class="primary-btn full" type="submit" id="login-submit">Masuk</button>
+        <p class="form-error" id="login-error" role="alert"></p>
+      </form>
+      <ul class="login-points">
+        <li>e-Sign sesuai UU ITE · verifikasi OTP</li>
+        <li>e-Meterai Peruri Rp10.000</li>
+        <li>Mode sandbox · tanpa biaya</li>
+      </ul>
+    </section>
+    <p class="login-foot">© 2026 Tristan · tristan.center</p>
+  </main>
+  <script>
+    const form = document.getElementById("login-form");
+    const errEl = document.getElementById("login-error");
+    const btn = document.getElementById("login-submit");
+    document.getElementById("toggle-pass").addEventListener("click", () => {
+      const p = document.getElementById("password");
+      const show = p.type === "password";
+      p.type = show ? "text" : "password";
+      document.getElementById("toggle-pass").textContent = show ? "Sembunyi" : "Lihat";
+    });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errEl.textContent = "";
+      btn.disabled = true;
+      btn.textContent = "Memeriksa…";
+      try {
+        const res = await fetch("/api/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password: document.getElementById("password").value }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error?.message || "Gagal masuk.");
+        location.href = "/";
+      } catch (err) {
+        errEl.textContent = err.message;
+        btn.disabled = false;
+        btn.textContent = "Masuk";
+      }
+    });
+  </script>
+</body>
+</html>

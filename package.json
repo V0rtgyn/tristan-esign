@@ -1,0 +1,19 @@
+{
+  "name": "tristan-esign",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tristan Tanda Tangan Elektronik | Meterai Digital",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test test/events.test.js test/upload.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "multer": "^2.5.0"
+  }
+}
