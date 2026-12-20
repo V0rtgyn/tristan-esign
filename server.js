@@ -165,51 +165,10 @@ function loginFailed(ip) {
 }
 function loginSuccess(ip) { /* kegagalan tidak direset otomatis; jendela 15 menit */ }
 
-// Unggahan streaming ke disk (Fase 3.8): berkas tidak pernah ditampung penuh
-// di memori; direktori sementara dibuat 0700 dan dibersihkan setelah respons.
-const UPLOAD_TMP_DIR = process.env.UPLOAD_TMP_DIR || path.join(require("node:os").tmpdir(), "esign-uploads");
-fs.mkdirSync(UPLOAD_TMP_DIR, { recursive: true, mode: 0o700 });
-const fsp = require("node:fs/promises");
-
 const upload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, UPLOAD_TMP_DIR),
-    filename: (_req, _file, cb) => cb(null, `up-${crypto.randomBytes(16).toString("hex")}.pdf`),
-  }),
+  storage: multer.memoryStorage(),
   limits: { fileSize: 25 * 1024 * 1024, files: 1 },
 });
-
-/** Hapus berkas sementara setelah respons selesai/ditutup. */
-const uploadCleanup = (req, _res, next) => {
-  const done = () => { if (req.file && req.file.path) fsp.unlink(req.file.path).catch(() => {}); };
-  _res.on("finish", done);
-  _res.on("close", done);
-  next();
-};
-
-/**
- * Validasi unggahan PDF dari disk: cek 5 byte awal (`%PDF-`) dan hitung
- * SHA-256 secara streaming (tanpa memuat isi berkas ke memori).
- */
-async function inspectPdfUpload(file) {
-  if (!file || !file.path) return { ok: false };
-  const fh = await fsp.open(file.path, "r");
-  const head = Buffer.alloc(5);
-  try {
-    await fh.read(head, 0, 5, 0);
-  } finally {
-    await fh.close();
-  }
-  if (head.toString("latin1") !== "%PDF-") return { ok: false };
-  const hash = crypto.createHash("sha256");
-  await new Promise((resolve, reject) => {
-    const stream = fs.createReadStream(file.path);
-    stream.on("data", (chunk) => hash.update(chunk));
-    stream.on("end", resolve);
-    stream.on("error", reject);
-  });
-  return { ok: true, sha256: hash.digest("hex") };
-}
 
 /* --------------------------------------------------------------- webhook */
 
@@ -357,13 +316,10 @@ app.get("/api/session", (req, res) => {
 const apiHelpers = {
   cleanText,
   isPdf,
-  inspectPdfUpload,
-  uploadCleanup,
   jobView,
   documentView,
   sha256,
   storeFile: (name, buffer) => db.saveFile(name, buffer),
-  storeFileCopy: (name, srcPath) => db.saveFileCopy(name, srcPath),
   findJobForOwner: (ownerId, id) => {
     const record = db.getJob(id);
     return record && record.owner === ownerId ? record : null;
@@ -600,13 +556,8 @@ app.get("/api/emeterai", (req, res) => {
 app.post(
   "/api/emeterai",
   upload.single("file"),
-  uploadCleanup,
   asyncRoute(async (req, res) => {
-    if (!req.file) {
-      return res.status(400).json({ error: { code: "file_required", message: "Unggah berkas PDF yang valid." } });
-    }
-    const pdf = await inspectPdfUpload(req.file);
-    if (!pdf.ok) {
+    if (!req.file || !isPdf(req.file.buffer)) {
       return res.status(400).json({ error: { code: "file_required", message: "Unggah berkas PDF yang valid." } });
     }
     const documentType = cleanText(req.body.document_type, 120);
@@ -617,10 +568,10 @@ app.post(
     const page = Math.max(1, parseInt(req.body.page, 10) || 1);
     const corner = ["bottom_right", "bottom_left", "top_right", "top_left"].includes(req.body.corner) ? req.body.corner : "bottom_right";
     const externalRef = cleanText(req.body.external_ref, 100) || undefined;
-    const idempotencyKey = documentNumber ? `esign-${documentNumber}-${pdf.sha256.slice(0, 16)}` : crypto.randomUUID();
+    const idempotencyKey = documentNumber ? `esign-${documentNumber}-${sha256(req.file.buffer).slice(0, 16)}` : crypto.randomUUID();
 
     const result = await resmi.createEmeterai({
-      file: req.file,
+      buffer: req.file.buffer,
       filename: req.file.originalname,
       documentType,
       documentNumber,
@@ -631,7 +582,7 @@ app.post(
     });
 
     const data = result.data;
-    db.saveFileCopy(`meterai-orig-${data.id}.pdf`, req.file.path);
+    db.saveFile(`meterai-orig-${data.id}.pdf`, req.file.buffer);
     const record = db.upsertJob({
       id: data.id,
       kind: "emeterai",
@@ -732,13 +683,8 @@ app.get("/api/documents", (req, res) => {
 app.post(
   "/api/documents",
   upload.single("file"),
-  uploadCleanup,
   asyncRoute(async (req, res) => {
-    if (!req.file) {
-      return res.status(400).json({ error: { code: "file_required", message: "Unggah berkas PDF yang valid." } });
-    }
-    const pdf = await inspectPdfUpload(req.file);
-    if (!pdf.ok) {
+    if (!req.file || !isPdf(req.file.buffer)) {
       return res.status(400).json({ error: { code: "file_required", message: "Unggah berkas PDF yang valid." } });
     }
     const title = cleanText(req.body.title, 200);
@@ -804,7 +750,7 @@ app.post(
     const externalRef = cleanText(req.body.external_ref, 100) || undefined;
 
     const result = await resmi.createDocument({
-      file: req.file,
+      buffer: req.file.buffer,
       filename: req.file.originalname,
       title,
       signers,
@@ -818,7 +764,7 @@ app.post(
     });
 
     const data = result.data;
-    db.saveFileCopy(`doc-orig-${data.id}.pdf`, req.file.path);
+    db.saveFile(`doc-orig-${data.id}.pdf`, req.file.buffer);
     const record = db.upsertDocument({
       id: data.id,
       title: data.title || title,
