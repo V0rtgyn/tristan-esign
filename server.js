@@ -219,10 +219,14 @@ function uploadGuard(req, res, next) {
   if (activeUploads >= MAX_ACTIVE_UPLOADS) {
     return res.status(429).json({ error: { code: "upload_busy", message: "Terlalu banyak unggahan bersamaan. Coba lagi sebentar." } });
   }
-  const rl = rateLimit(`upload:ip:${req.ip || "unknown"}`, 10, 60_000);
+  // Portal (sesi): 10/menit per IP. API v1: 60/menit per kunci agar klien di balik NAT bersama tidak saling mengunci.
+  const apiKeyId = req.apiKey && req.apiKey.id;
+  const max = apiKeyId ? 60 : 10;
+  const key = apiKeyId ? `upload:api:${apiKeyId}` : `upload:ip:${req.ip || "unknown"}`;
+  const rl = rateLimit(key, max, 60_000);
   if (!rl.allowed) {
     res.setHeader("Retry-After", String(rl.retryAfter));
-    return res.status(429).json({ error: { code: "rate_limited", message: `Batas 10 unggahan/menit. Coba lagi dalam ${rl.retryAfter} detik.` } });
+    return res.status(429).json({ error: { code: "rate_limited", message: `Batas ${max} unggahan/menit. Coba lagi dalam ${rl.retryAfter} detik.` } });
   }
   activeUploads += 1;
   let released = false;
@@ -653,7 +657,7 @@ function jobView(record) {
     error: record.error || null,
     created_at: record.created_at,
     completed_at: record.completed_at || null,
-    has_file: db.hasFile(`meterai-${record.id}.pdf`),
+    has_file: db.hasFile(db.fileName("meterai", record.id)),
   };
 }
 
@@ -696,7 +700,7 @@ app.post(
     });
 
     const data = result.data;
-    await db.saveFileCopy(`meterai-orig-${data.id}.pdf`, req.file.path);
+    await db.saveFileCopy(db.fileName("meterai-orig", data.id), req.file.path);
     const record = db.upsertJob({
       id: data.id,
       kind: "emeterai",
@@ -745,7 +749,7 @@ app.get(
   asyncRoute(async (req, res) => {
     const record = db.getJob(req.params.id);
     if (!record) return res.status(404).json({ error: { code: "not_found", message: "Job tidak ditemukan." } });
-    const name = `meterai-${record.id}.pdf`;
+    const name = db.fileName("meterai", record.id);
     if (!db.hasFile(name)) {
       if (record.status !== "stamped") {
         return res.status(409).json({ error: { code: "not_ready", message: "Dokumen belum selesai dibubuhi meterai." } });
@@ -786,7 +790,7 @@ function documentView(record) {
     emeterai: record.emeterai || null,
     verification: record.verification || null,
     decline_reason: record.decline_reason || null,
-    has_file: db.hasFile(`doc-${record.id}.pdf`),
+    has_file: db.hasFile(db.fileName("doc", record.id)),
   };
 }
 
@@ -884,7 +888,7 @@ app.post(
     });
 
     const data = result.data;
-    await db.saveFileCopy(`doc-orig-${data.id}.pdf`, req.file.path);
+    await db.saveFileCopy(db.fileName("doc-orig", data.id), req.file.path);
     const record = db.upsertDocument({
       id: data.id,
       title: data.title || title,
@@ -942,7 +946,7 @@ app.get(
     const record = db.getDocument(req.params.id);
     if (!record) return res.status(404).json({ error: { code: "not_found", message: "Dokumen tidak ditemukan." } });
     const type = req.query.type === "original" ? "original" : undefined;
-    const name = type === "original" ? `doc-orig-${record.id}.pdf` : `doc-${record.id}.pdf`;
+    const name = type === "original" ? db.fileName("doc-orig", record.id) : db.fileName("doc", record.id);
     if (!db.hasFile(name)) {
       if (type !== "original" && record.status !== "completed") {
         return res.status(409).json({ error: { code: "not_ready", message: "Dokumen belum selesai ditandatangani." } });

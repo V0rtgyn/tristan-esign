@@ -9,6 +9,9 @@ User=esign
 Group=esign
 WorkingDirectory=/opt/esign
 EnvironmentFile=/opt/esign/.env
+# Wajib di produksi (NODE_ENV=production): direktori unggahan sementara 0700 di dalam ReadWritePaths.
+# Nilai di .env dapat menimpa; default unit ini menjaga DR/redeploy tanpa .env lengkap.
+Environment=UPLOAD_TMP_DIR=/opt/esign/data/tmp-uploads
 ExecStart=/usr/bin/node /opt/esign/server.js
 Restart=always
 RestartSec=3

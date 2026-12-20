@@ -98,6 +98,9 @@ Data (dokumen, job meterai, PDF) berada di `/opt/esign/data`. Backup cukup menya
 | `ESIGN_PASSWORD` | kata sandi login portal. |
 | `SESSION_SECRET` | kunci tanda tangan cookie sesi. |
 | `PUBLIC_BASE_URL` | `https://esign.tristan.center` |
+| `DATA_DIR` | direktori data (`/opt/esign/data`); berkas arsip di `files/`. |
+| `NODE_ENV` | `production` di CT112; mode produksi mewajibkan `UPLOAD_TMP_DIR`. |
+| `UPLOAD_TMP_DIR` | direktori unggahan sementara (`/opt/esign/data/tmp-uploads`, 0700 milik user layanan, harus di dalam `ReadWritePaths`). Unit systemd menyetel default ini; jangan pakai `/tmp`. |
 
 ### Mode produksi (live)
 
