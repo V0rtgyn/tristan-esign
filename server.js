@@ -990,7 +990,7 @@ app.post(
 /* ------------------------------------------------------------- halaman ui */
 
 app.get("/health", (req, res) => {
-  res.json({ status: true, app: APP_NAME, time: new Date().toISOString() });
+  res.json({ status: true, app: APP_NAME, storage: db.backend, time: new Date().toISOString() });
 });
 
 app.get("/login", (req, res) => {
