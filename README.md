@@ -88,6 +88,25 @@ curl https://esign.tristan.center/health
 
 Data (dokumen, job meterai, PDF) berada di `/opt/esign/data`. Backup cukup menyalin direktori tersebut.
 
+### Backend SQLite (WAL)
+
+State (`jobs`, `documents`, `apiKeys`, `webhooks`, `deliveries`, `webhook_outbox`, `idem`, `meta`)
+disimpan di `db.json` secara bawaan. Setel `ESIGN_BACKEND=sqlite` untuk memakai `db.sqlite`
+(better-sqlite3, `journal_mode=WAL`, satu transaksi per `save()`) dengan antarmuka `Store`
+yang sama.
+
+```bash
+# migrasi + verifikasi (cadangan db.json.pre-sqlite-<ts>; db.json tidak diubah)
+DATA_DIR=/opt/esign/data node scripts/migrate-sqlite.js
+# aktifkan di .env: ESIGN_BACKEND=sqlite  → systemctl restart esign
+curl -s localhost:3000/health   # "storage":"sqlite"
+```
+
+- **Rollback:** kosongkan `ESIGN_BACKEND` lalu restart; `db.json` masih utuh (perubahan
+  selama SQLite aktif tidak tertulis ke JSON).
+- **Backup:** salin `db.sqlite` beserta `db.sqlite-wal`/`-shm` (mode 600, direktori data 700).
+- **Uji:** `test/store-sqlite.test.js`; suite penuh juga lulus saat `ESIGN_BACKEND=sqlite`.
+
 ## Konfigurasi (.env)
 
 | Variabel | Keterangan |
@@ -101,6 +120,7 @@ Data (dokumen, job meterai, PDF) berada di `/opt/esign/data`. Backup cukup menya
 | `DATA_DIR` | direktori data (`/opt/esign/data`); berkas arsip di `files/`. |
 | `NODE_ENV` | `production` di CT112; mode produksi mewajibkan `UPLOAD_TMP_DIR`. |
 | `UPLOAD_TMP_DIR` | direktori unggahan sementara (`/opt/esign/data/tmp-uploads`, 0700 milik user layanan, harus di dalam `ReadWritePaths`). Unit systemd menyetel default ini; jangan pakai `/tmp`. |
+| `ESIGN_BACKEND` | `json` (bawaan, `db.json`) atau `sqlite` (`db.sqlite`, WAL). Lihat bagian Backend SQLite. |
 
 ### Mode produksi (live)
 
