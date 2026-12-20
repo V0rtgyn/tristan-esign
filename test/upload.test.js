@@ -47,6 +47,11 @@ async function login() {
 }
 
 test.before(async () => {
+  // Berkas sisa proses mati (mtime > 6 jam) harus disapu saat start.
+  const stale = path.join(UPLOAD_TMP_DIR, "up-stale000000000000000000000000.pdf");
+  fs.writeFileSync(stale, "%PDF-1.4\n");
+  const old = new Date(Date.now() - 7 * 3600 * 1000);
+  fs.utimesSync(stale, old, old);
   child = spawn(process.execPath, ["server.js"], {
     cwd: path.join(__dirname, ".."),
     env: {
@@ -69,6 +74,10 @@ test.after(() => {
   if (child) child.kill("SIGKILL");
   fs.rmSync(DATA_DIR, { recursive: true, force: true });
   fs.rmSync(UPLOAD_TMP_DIR, { recursive: true, force: true });
+});
+
+test("berkas sementara basi dibersihkan saat start", () => {
+  assert.deepEqual(fs.readdirSync(UPLOAD_TMP_DIR), []);
 });
 
 test("PDF bukan-PDF ditolak 400 dari validasi disk", async () => {

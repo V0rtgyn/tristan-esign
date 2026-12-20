@@ -171,6 +171,26 @@ const UPLOAD_TMP_DIR = process.env.UPLOAD_TMP_DIR || path.join(require("node:os"
 fs.mkdirSync(UPLOAD_TMP_DIR, { recursive: true, mode: 0o700 });
 const fsp = require("node:fs/promises");
 
+/**
+ * Sapu sisa unggahan dari proses yang mati mendadak (mis. crash/OOM). Berkas
+ * lebih tua dari 6 jam dihapus saat start; berkas aktif selalu jauh lebih muda.
+ */
+function pruneStaleUploads(maxAgeMs = 6 * 3600 * 1000) {
+  let removed = 0;
+  try {
+    const now = Date.now();
+    for (const name of fs.readdirSync(UPLOAD_TMP_DIR)) {
+      if (!name.startsWith("up-")) continue;
+      const full = path.join(UPLOAD_TMP_DIR, name);
+      try {
+        if (now - fs.statSync(full).mtimeMs > maxAgeMs) { fs.unlinkSync(full); removed += 1; }
+      } catch { /* diabaikan */ }
+    }
+  } catch { /* direktori belum ada / tidak terbaca */ }
+  if (removed) console.log(`[upload] ${removed} berkas sementara lama dibersihkan`);
+}
+pruneStaleUploads();
+
 const upload = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, UPLOAD_TMP_DIR),
