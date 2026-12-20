@@ -80,6 +80,38 @@ test("berkas sementara basi dibersihkan saat start", () => {
   assert.deepEqual(fs.readdirSync(UPLOAD_TMP_DIR), []);
 });
 
+test("NODE_ENV=production tanpa UPLOAD_TMP_DIR menolak start", async () => {
+  const env = { ...process.env, NODE_ENV: "production", PORT: "3988", BIND: "127.0.0.1" };
+  delete env.UPLOAD_TMP_DIR;
+  const code = await new Promise((resolve) => {
+    const p = spawn(process.execPath, ["server.js"], {
+      cwd: path.join(__dirname, ".."),
+      env,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let err = "";
+    p.stderr.on("data", (d) => { err += d.toString(); });
+    const timer = setTimeout(() => { p.kill("SIGKILL"); resolve(null); }, 5000);
+    p.on("exit", (c) => { clearTimeout(timer); resolve(c); });
+  });
+  assert.notEqual(code, 0);
+  assert.notEqual(code, null);
+});
+
+test("Store.filePath menolak nama dengan traversal / karakter asing", () => {
+  const { Store } = require("../lib/store");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "esign-store-"));
+  try {
+    const st = new Store(dir);
+    for (const bad of ["../keluar.pdf", "sub/dir.pdf", "a\\b.pdf", "", "x y.pdf", "..", "a".repeat(200) + ".pdf"]) {
+      assert.throws(() => st.filePath(bad), /nama berkas tidak valid/);
+    }
+    assert.ok(st.filePath("meterai-orig-abc123.pdf").endsWith("meterai-orig-abc123.pdf"));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("PDF bukan-PDF ditolak 400 dari validasi disk", async () => {
   const { cookies, csrf } = await login();
   const form = new FormData();
@@ -127,4 +159,22 @@ test("berkas PDF > batas 25 MB ditolak (413) tanpa meninggalkan file", async () 
   assert.equal(r.status, 413);
   await new Promise((res) => setTimeout(res, 200));
   assert.deepEqual(fs.readdirSync(UPLOAD_TMP_DIR), []);
+});
+
+test("jalur unggah dibatasi 10/menit per IP (429)", async () => {
+  const { cookies, csrf } = await login();
+  let limited = false;
+  for (let i = 0; i < 12; i++) {
+    const form = new FormData();
+    form.append("file", new Blob([Buffer.from("bukan pdf")], { type: "application/pdf" }), "p.pdf");
+    form.append("document_type", "perjanjian");
+    const r = await fetch(`${BASE}/api/emeterai`, {
+      method: "POST",
+      headers: { Cookie: cookies, "X-CSRF-Token": csrf },
+      body: form,
+    });
+    if (r.status === 429) { limited = true; break; }
+    assert.equal(r.status, 400);
+  }
+  assert.equal(limited, true, "harus muncul 429 dalam 12 percobaan");
 });

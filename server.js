@@ -167,9 +167,22 @@ function loginSuccess(ip) { /* kegagalan tidak direset otomatis; jendela 15 meni
 
 // Unggahan streaming ke disk (Fase 3.8): berkas tidak pernah ditampung penuh
 // di memori; direktori sementara dibuat 0700 dan dibersihkan setelah respons.
+const fsp = require("node:fs/promises");
+const IS_PROD = process.env.NODE_ENV === "production";
+if (IS_PROD && !process.env.UPLOAD_TMP_DIR) {
+  throw new Error("UPLOAD_TMP_DIR wajib diatur saat NODE_ENV=production (jangan pakai /tmp).");
+}
 const UPLOAD_TMP_DIR = process.env.UPLOAD_TMP_DIR || path.join(require("node:os").tmpdir(), "esign-uploads");
 fs.mkdirSync(UPLOAD_TMP_DIR, { recursive: true, mode: 0o700 });
-const fsp = require("node:fs/promises");
+// `mode` hanya berlaku saat direktori dibuat; verifikasi direktori yang sudah ada
+// agar bukan symlink, milik user ini, dan tidak dapat diakses user lain (SEC-K14-01).
+{
+  const st = fs.lstatSync(UPLOAD_TMP_DIR);
+  const uid = typeof process.getuid === "function" ? process.getuid() : st.uid;
+  if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== uid || (st.mode & 0o077) !== 0) {
+    throw new Error(`Direktori unggahan tidak aman: ${UPLOAD_TMP_DIR} (harus direktori biasa milik sendiri, mode 0700).`);
+  }
+}
 
 /**
  * Sapu sisa unggahan dari proses yang mati mendadak (mis. crash/OOM). Berkas
@@ -196,8 +209,28 @@ const upload = multer({
     destination: (_req, _file, cb) => cb(null, UPLOAD_TMP_DIR),
     filename: (_req, _file, cb) => cb(null, `up-${crypto.randomBytes(16).toString("hex")}.pdf`),
   }),
-  limits: { fileSize: 25 * 1024 * 1024, files: 1 },
+  limits: { fileSize: 25 * 1024 * 1024, files: 1, fields: 24, parts: 30, fieldSize: 64 * 1024 },
 });
+
+// Batas unggahan: 10/menit per IP + maksimal 6 unggahan bersamaan (SEC-K14-04).
+let activeUploads = 0;
+const MAX_ACTIVE_UPLOADS = 6;
+function uploadGuard(req, res, next) {
+  if (activeUploads >= MAX_ACTIVE_UPLOADS) {
+    return res.status(429).json({ error: { code: "upload_busy", message: "Terlalu banyak unggahan bersamaan. Coba lagi sebentar." } });
+  }
+  const rl = rateLimit(`upload:ip:${req.ip || "unknown"}`, 10, 60_000);
+  if (!rl.allowed) {
+    res.setHeader("Retry-After", String(rl.retryAfter));
+    return res.status(429).json({ error: { code: "rate_limited", message: `Batas 10 unggahan/menit. Coba lagi dalam ${rl.retryAfter} detik.` } });
+  }
+  activeUploads += 1;
+  let released = false;
+  const release = () => { if (!released) { released = true; activeUploads -= 1; } };
+  res.on("finish", release);
+  res.on("close", release);
+  next();
+}
 
 /** Hapus berkas sementara setelah respons selesai/ditutup. */
 const uploadCleanup = (req, _res, next) => {
@@ -213,22 +246,32 @@ const uploadCleanup = (req, _res, next) => {
  */
 async function inspectPdfUpload(file) {
   if (!file || !file.path) return { ok: false };
-  const fh = await fsp.open(file.path, "r");
-  const head = Buffer.alloc(5);
+  let fh;
   try {
-    await fh.read(head, 0, 5, 0);
-  } finally {
-    await fh.close();
+    fh = await fsp.open(file.path, "r");
+  } catch {
+    return { ok: false };
   }
-  if (head.toString("latin1") !== "%PDF-") return { ok: false };
-  const hash = crypto.createHash("sha256");
-  await new Promise((resolve, reject) => {
-    const stream = fs.createReadStream(file.path);
-    stream.on("data", (chunk) => hash.update(chunk));
-    stream.on("end", resolve);
-    stream.on("error", reject);
-  });
-  return { ok: true, sha256: hash.digest("hex") };
+  try {
+    const st = await fh.stat();
+    if (!st.isFile() || st.size < 5) return { ok: false };
+    if (typeof file.size === "number" && st.size !== file.size) return { ok: false };
+    const head = Buffer.alloc(5);
+    await fh.read(head, 0, 5, 0);
+    if (head.toString("latin1") !== "%PDF-") return { ok: false };
+    const hash = crypto.createHash("sha256");
+    await new Promise((resolve, reject) => {
+      const stream = fh.createReadStream({ start: 0, autoClose: false });
+      stream.on("data", (chunk) => hash.update(chunk));
+      stream.on("end", resolve);
+      stream.on("error", reject);
+    });
+    return { ok: true, sha256: hash.digest("hex"), size: st.size };
+  } catch {
+    return { ok: false };
+  } finally {
+    await fh.close().catch(() => {});
+  }
 }
 
 /* --------------------------------------------------------------- webhook */
@@ -384,6 +427,7 @@ const apiHelpers = {
   sha256,
   storeFile: (name, buffer) => db.saveFile(name, buffer),
   storeFileCopy: (name, srcPath) => db.saveFileCopy(name, srcPath),
+  uploadGuard,
   findJobForOwner: (ownerId, id) => {
     const record = db.getJob(id);
     return record && record.owner === ownerId ? record : null;
@@ -619,6 +663,7 @@ app.get("/api/emeterai", (req, res) => {
 
 app.post(
   "/api/emeterai",
+  uploadGuard,
   upload.single("file"),
   uploadCleanup,
   asyncRoute(async (req, res) => {
@@ -641,7 +686,7 @@ app.post(
 
     const result = await resmi.createEmeterai({
       file: req.file,
-      filename: req.file.originalname,
+      filename: cleanText(req.file.originalname, 120) || "dokumen.pdf",
       documentType,
       documentNumber,
       page,
@@ -651,7 +696,7 @@ app.post(
     });
 
     const data = result.data;
-    db.saveFileCopy(`meterai-orig-${data.id}.pdf`, req.file.path);
+    await db.saveFileCopy(`meterai-orig-${data.id}.pdf`, req.file.path);
     const record = db.upsertJob({
       id: data.id,
       kind: "emeterai",
@@ -751,6 +796,7 @@ app.get("/api/documents", (req, res) => {
 
 app.post(
   "/api/documents",
+  uploadGuard,
   upload.single("file"),
   uploadCleanup,
   asyncRoute(async (req, res) => {
@@ -825,7 +871,7 @@ app.post(
 
     const result = await resmi.createDocument({
       file: req.file,
-      filename: req.file.originalname,
+      filename: cleanText(req.file.originalname, 120) || "dokumen.pdf",
       title,
       signers,
       fields,
@@ -838,7 +884,7 @@ app.post(
     });
 
     const data = result.data;
-    db.saveFileCopy(`doc-orig-${data.id}.pdf`, req.file.path);
+    await db.saveFileCopy(`doc-orig-${data.id}.pdf`, req.file.path);
     const record = db.upsertDocument({
       id: data.id,
       title: data.title || title,
