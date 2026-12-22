@@ -121,6 +121,8 @@ curl -s localhost:3000/health   # "storage":"sqlite"
 | `NODE_ENV` | `production` di CT112; mode produksi mewajibkan `UPLOAD_TMP_DIR`. |
 | `UPLOAD_TMP_DIR` | direktori unggahan sementara (`/opt/esign/data/tmp-uploads`, 0700 milik user layanan, harus di dalam `ReadWritePaths`). Unit systemd menyetel default ini; jangan pakai `/tmp`. |
 | `ESIGN_BACKEND` | `json` (bawaan, `db.json`) atau `sqlite` (`db.sqlite`, WAL). Lihat bagian Backend SQLite. |
+| `UPLOAD_QUOTA_BYTES` | batas total penyimpanan berkas arsip (`files/`); `0`/kosong = nonaktif (bawaan). Unggahan yang melebihi batas ditolak `413 storage_quota_exceeded` sebelum memanggil Resmi.ID. Berkas lama tidak dihapus otomatis. |
+| `UPLOAD_QUOTA_BYTES_PER_KEY` | batas opsional per kunci API untuk berkas milik job/dokumen dengan `owner` kunci tersebut; `0`/kosong = nonaktif (bawaan). Hanya berlaku untuk unggahan `/api/v1`. |
 
 ### Mode produksi (live)
 

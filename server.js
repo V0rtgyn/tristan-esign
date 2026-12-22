@@ -9,6 +9,7 @@ const fs = require("fs");
 const store = require("./lib/store");
 const resmi = require("./lib/resmi");
 const api = require("./lib/api");
+const { StorageQuota, formatBytes } = require("./lib/quota");
 const { Events } = require("./lib/events");
 
 const PORT = Number(process.env.PORT || 3000);
@@ -31,6 +32,7 @@ if (!process.env.SESSION_SECRET) {
 
 const db = new store.Store(DATA_DIR);
 const events = new Events(db, jobView, documentView);
+const quota = new StorageQuota(db);
 const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
@@ -219,8 +221,13 @@ function uploadGuard(req, res, next) {
   if (activeUploads >= MAX_ACTIVE_UPLOADS) {
     return res.status(429).json({ error: { code: "upload_busy", message: "Terlalu banyak unggahan bersamaan. Coba lagi sebentar." } });
   }
-  // Portal (sesi): 10/menit per IP. API v1: 60/menit per kunci agar klien di balik NAT bersama tidak saling mengunci.
   const apiKeyId = req.apiKey && req.apiKey.id;
+  // Kuota sudah habis: tolak sebelum body multipart ditulis ke disk.
+  const pre = quota.precheck({ ownerId: apiKeyId || null });
+  if (!pre.ok) {
+    return res.status(413).json(quota.errorBody(pre));
+  }
+  // Portal (sesi): 10/menit per IP. API v1: 60/menit per kunci agar klien di balik NAT bersama tidak saling mengunci.
   const max = apiKeyId ? 60 : 10;
   const key = apiKeyId ? `upload:api:${apiKeyId}` : `upload:ip:${req.ip || "unknown"}`;
   const rl = rateLimit(key, max, 60_000);
@@ -432,6 +439,7 @@ const apiHelpers = {
   storeFile: (name, buffer) => db.saveFile(name, buffer),
   storeFileCopy: (name, srcPath) => db.saveFileCopy(name, srcPath),
   uploadGuard,
+  quota,
   findJobForOwner: (ownerId, id) => {
     const record = db.getJob(id);
     return record && record.owner === ownerId ? record : null;
@@ -509,6 +517,7 @@ app.get("/api/stats", (req, res) => {
       failed: count(jobs, (j) => j.status === "failed"),
     },
     storage: "lokal (JSON)",
+    storage_quota: quota.snapshot(),
   });
 });
 
@@ -687,6 +696,9 @@ app.post(
     const corner = ["bottom_right", "bottom_left", "top_right", "top_left"].includes(req.body.corner) ? req.body.corner : "bottom_right";
     const externalRef = cleanText(req.body.external_ref, 100) || undefined;
     const idempotencyKey = documentNumber ? `esign-${documentNumber}-${pdf.sha256.slice(0, 16)}` : crypto.randomUUID();
+
+    const quotaCheck = quota.check({ addBytes: pdf.size });
+    if (!quotaCheck.ok) return res.status(413).json(quota.errorBody(quotaCheck));
 
     const result = await resmi.createEmeterai({
       file: req.file,
@@ -873,6 +885,9 @@ app.post(
     const expiresIn = Math.min(90, Math.max(1, parseInt(req.body.expires_in_days, 10) || 30));
     const externalRef = cleanText(req.body.external_ref, 100) || undefined;
 
+    const quotaCheck = quota.check({ addBytes: pdf.size });
+    if (!quotaCheck.ok) return res.status(413).json(quota.errorBody(quotaCheck));
+
     const result = await resmi.createDocument({
       file: req.file,
       filename: cleanText(req.file.originalname, 120) || "dokumen.pdf",
@@ -1032,4 +1047,9 @@ app.use((err, req, res, next) => {
 app.listen(PORT, BIND, () => {
   console.log(`${APP_NAME} berjalan di http://${BIND}:${PORT}`);
   console.log(`Data: ${DATA_DIR} · API Resmi.ID: ${resmi.API_BASE} · mode kunci: ${(process.env.RESMI_API_KEY || "").split("_").slice(0, 2).join("_") || "-"}`);
+  if (quota.enabled) {
+    const global = quota.globalLimit > 0 ? formatBytes(quota.globalLimit) : "nonaktif";
+    const perKey = quota.perKeyLimit > 0 ? formatBytes(quota.perKeyLimit) : "nonaktif";
+    console.log(`Kuota penyimpanan: global ${global} · per kunci API ${perKey}`);
+  }
 });

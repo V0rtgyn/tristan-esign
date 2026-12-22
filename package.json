@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node --test test/events.test.js test/upload.test.js test/store-sqlite.test.js"
+    "test": "node --test test/events.test.js test/upload.test.js test/quota.test.js test/store-sqlite.test.js"
   },
   "engines": {
     "node": ">=20"
