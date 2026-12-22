@@ -1016,6 +1016,10 @@ app.get("/", requirePage, (req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });
 
+// Alias aditif dokumen hukum publik (tanpa autentikasi/redirect tertutup).
+app.get("/kebijakan-privasi", (_req, res) => res.redirect(301, "/kebijakan-privasi.html"));
+app.get("/ketentuan-layanan", (_req, res) => res.redirect(301, "/ketentuan-layanan.html"));
+
 app.use(express.static(path.join(__dirname, "public"), { index: false, etag: true, maxAge: 0 }));
 
 app.use((req, res, next) => {
