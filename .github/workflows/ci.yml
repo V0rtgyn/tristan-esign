@@ -24,6 +24,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Deploy hygiene (no unpinned installs)
+        run: |
+          set -euo pipefail
+          bad=0
+          while IFS= read -r f; do
+            if grep -nE '(^|[^[:alnum:]_-])npm (install|i)([[:space:]]|$)' "$f" \
+                 | grep -v -- '--package-lock-only'; then bad=1; fi
+            if grep -nE '(^|[^[:alnum:]_-])bun install([[:space:]]|$)' "$f" \
+                 | grep -v -- '--frozen-lockfile'; then bad=1; fi
+          done < <(git ls-files '*.sh' 'Dockerfile*')
+          if [ "$bad" != 0 ]; then
+            echo "::error::Skrip deploy/Dockerfile memakai instalasi tanpa lockfile. Gunakan 'npm ci' atau 'bun install --frozen-lockfile'."
+            exit 1
+          fi
+
       - uses: actions/setup-node@v4
         with:
           node-version: '20.20.2'
