@@ -54,6 +54,15 @@ jobs:
         run: npm audit --audit-level=high
         continue-on-error: false
 
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image (OCI)
+        run: docker build -t tristan-esign:ci .
+
   security:
     runs-on: ubuntu-latest
     timeout-minutes: 15

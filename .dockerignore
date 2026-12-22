@@ -1,0 +1,11 @@
+.git
+.github
+node_modules
+data
+.env
+.env.*
+*.log
+*.tgz
+test
+esign-tunnel.json
+.portal-credentials
