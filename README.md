@@ -154,3 +154,12 @@ Event yang ditangani: `emeterai.stamped`, `emeterai.failed`, `signer.*`, `docume
 - Portal dilindungi kata sandi (cookie sesi HttpOnly, Secure, SameSite=Lax) dan pembatasan 6 percobaan login per 5 menit.
 - Berkas hasil dan asli disimpan di server; tautan unduh melewati autentikasi portal.
 - Tautan tanda tangan bersifat pribadi dan hanya ditampilkan sekali di respons pembuatan; dapat diterbitkan ulang dari halaman detail.
+
+## CI
+
+GitHub Actions: `.github/workflows/ci.yml` (push `main`/`feat/orchestration`,
+pull request ke `main`, dan manual).
+
+- **test** — Node `20.20.2`, `npm ci`, `npm test`, `npm audit --audit-level=high`.
+- **security** — gitleaks (blocking) + Semgrep OSS `--config=auto` (SARIF artifact).
+- Validasi lokal: `npm test` dan gitleaks default config → 0 temuan.
